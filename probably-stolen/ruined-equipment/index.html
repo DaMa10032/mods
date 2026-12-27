@@ -352,7 +352,10 @@ a.plink:hover .go{text-decoration:underline}
 .toc-list a i{font-style:normal;font-family:"Consolas",ui-monospace,monospace;font-size:11px;color:var(--rust-2);width:17px;flex:0 0 auto}
 .toc-list a.sub{padding:4px 8px 4px 33px;font-size:12.5px;color:#98a3bb}
 .toc-list a.sub:hover{color:#fff}
-.toc-list .toc-g{margin-bottom:2px}
+.toc-list .toc-g{position:relative;margin-bottom:2px}
+.toc-g.has-sub > a{padding-right:34px}
+#toc .side-tgl{width:36px;height:32px;top:1px;right:3px;font-size:16px}
+#toc .toc-g.open > .side-tgl{color:var(--rust-2)}
 .scrim{position:fixed;inset:0;z-index:120;background:rgba(4,7,14,.58);opacity:0;pointer-events:none;transition:opacity .2s}
 .scrim.on{opacity:1;pointer-events:auto}
 
@@ -2008,8 +2011,45 @@ var LEGACY = {loop:"loop",devices:"devices",xl:"xl",advanced:"advanced",settings
   var sideBody = document.getElementById("sideBody");
 
   /* Single source of truth for TOC & sidebar: PAGES (+ PAGES.jumps + PAGES.cat) */
+  function setGroupOpen(g, open){
+    g.classList.toggle("open", open);
+    var btn = g.querySelector(".side-tgl");
+    if(btn) btn.setAttribute("aria-expanded", open ? "true" : "false");
+  }
+  function bindTocEvents(list, isDrawer){
+    if(list.__tocBound) return;
+    list.__tocBound = true;
+    list.addEventListener("click", function(ev){
+      var t = ev.target;
+      if(!t || !t.closest) return;
+      var tgl = t.closest(".side-tgl");
+      if(tgl && list.contains(tgl)){
+        ev.preventDefault(); ev.stopPropagation();
+        var tg = tgl.closest(".toc-g");
+        if(tg) setGroupOpen(tg, !tg.classList.contains("open"));
+        return;
+      }
+      var a = t.closest("a");
+      if(a && list.contains(a)){
+        var g = a.closest(".toc-g");
+        if(g && g.classList.contains("has-sub") && !a.classList.contains("sub")) setGroupOpen(g, true);
+        if(isDrawer) closeToc();
+      }
+    });
+  }
+  function resetTocDefaultOpen(){
+    var r = parseRoute();
+    [document.querySelector("#toc .toc-list"), sideBody.querySelector(".toc-list")].forEach(function(rootEl){
+      if(!rootEl) return;
+      rootEl.querySelectorAll(".toc-g").forEach(function(g){
+        var main = g.querySelector("a");
+        var k = main ? pageKeyOfHref(main.getAttribute("href")) : "";
+        setGroupOpen(g, !!(g.classList.contains("has-sub") && k === r.page && k !== "home"));
+      });
+    });
+  }
   function renderDrawerToc(){
-    var list = document.querySelector(".toc-list");
+    var list = document.querySelector("#toc .toc-list");
     if(!list) return;
     var html = "";
     for(var i=0;i<PAGES.length;i++){
@@ -2017,15 +2057,20 @@ var LEGACY = {loop:"loop",devices:"devices",xl:"xl",advanced:"advanced",settings
       if(p.cat) html += '<div class="toc-cat">' + esc(L(p.cat)) + '</div>';
       var num = (i < 10 ? "0" + i : String(i));
       var href = (p.key === "home" ? "#/" : "#/" + p.key);
-      html += '<div class="toc-g" data-toc-page="' + p.key + '"><a href="' + href + '"><i>' + num + '</i>' + esc(L(p.title)) + '</a>';
-      if(p.jumps && p.jumps.length){
+      var hasJumps = !!(p.jumps && p.jumps.length);
+      html += '<div class="toc-g' + (hasJumps ? " has-sub" : "") + '" data-toc-page="' + p.key + '"><a href="' + href + '"><i>' + num + '</i>' + esc(L(p.title)) + '</a>';
+      if(hasJumps){
+        html += '<div class="side-sub">';
         p.jumps.forEach(function(j){
           html += '<a class="sub" href="' + href + '/' + j.id + '">' + esc(L(j.label)) + '</a>';
         });
+        html += '</div><button type="button" class="side-tgl" aria-label="' + esc(L("展开或收起子目录")) + '" aria-expanded="false">›</button>';
       }
       html += '</div>';
     }
     list.innerHTML = html;
+    bindTocEvents(list, true);
+    resetTocDefaultOpen();
   }
   renderDrawerToc();
 
@@ -2048,27 +2093,14 @@ var LEGACY = {loop:"loop",devices:"devices",xl:"xl",advanced:"advanced",settings
   }
 
   function buildSidebar(){
-    var srcList = document.querySelector(".toc-list");
+    var srcList = document.querySelector("#toc .toc-list");
     if(!srcList) return;
     var old = sideBody.querySelector(".toc-list");
     if(old) sideBody.removeChild(old);
     var list = srcList.cloneNode(true);
-    list.querySelectorAll(".toc-g").forEach(function(g){
-      var subs = g.querySelectorAll("a.sub");
-      if(subs.length){
-        g.classList.add("has-sub");
-        var wrap = document.createElement("div");
-        wrap.className = "side-sub";
-        subs.forEach(function(s){ g.removeChild(s); wrap.appendChild(s); });
-        var tgl = document.createElement("button");
-        tgl.type = "button"; tgl.className = "side-tgl"; tgl.setAttribute("aria-label", L("展开或收起子目录")); tgl.textContent = "›";
-        tgl.addEventListener("click", function(ev){ ev.preventDefault(); ev.stopPropagation(); g.classList.toggle("open"); });
-        g.appendChild(wrap);
-        g.appendChild(tgl);
-        g.querySelector("a").addEventListener("click", function(){ g.classList.add("open"); });
-      }
-    });
     sideBody.appendChild(list);
+    bindTocEvents(list, false);
+    resetTocDefaultOpen();
   }
   function rebuildAllToc(){
     renderDrawerToc();
@@ -2170,9 +2202,8 @@ var LEGACY = {loop:"loop",devices:"devices",xl:"xl",advanced:"advanced",settings
       var main = g.querySelector("a");
       if(!main) return;
       var k = pageKeyOfHref(main.getAttribute("href"));
-      g.classList.toggle("open", k === route.page || (route.page === "home" && k === "home"));
+      setGroupOpen(g, !!(g.classList.contains("has-sub") && k === route.page && route.page !== "home"));
     });
-    if(route.page === "home") sideBody.querySelectorAll(".toc-g").forEach(function(g){ g.classList.remove("open"); });
   }
   function pageKeyOfHref(href){
     var k = String(href || "").replace(/^#\//, "").split("/")[0];
@@ -2291,7 +2322,7 @@ var LEGACY = {loop:"loop",devices:"devices",xl:"xl",advanced:"advanced",settings
   }
 
   function closeToc(){ tocEl.classList.remove("open"); if(!searchOpen) scrimEl.classList.remove("on"); tocEl.setAttribute("aria-hidden","true"); }
-  function openToc(){ closeSearch(); tocEl.classList.add("open"); scrimEl.classList.add("on"); tocEl.setAttribute("aria-hidden","false"); }
+  function openToc(){ closeSearch(); resetTocDefaultOpen(); tocEl.classList.add("open"); scrimEl.classList.add("on"); tocEl.setAttribute("aria-hidden","false"); }
   function closeSearch(){ searchOpen = false; searchPop.classList.remove("open"); searchPop.setAttribute("aria-hidden","true"); }
   function openSearch(){
     searchOpen = true;
